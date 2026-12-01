@@ -2,7 +2,7 @@
 import { Chess, DEFAULT_POSITION } from './vendor/chess.js?v=2';
 import { Board, PIECE_SETS } from './board.js?v=6';
 import * as snd from './sounds.js?v=1';
-import { buildReview, coachNote, phaseRatings } from './review.js?v=2';
+import { buildReview, coachNote, phaseRatings } from './review.js?v=4';
 import { CLASSES, ORDER, badgeSvg } from './badges.js?v=1';
 import * as bots from './bots.js?v=1';
 import * as book from './openings.js?v=1';
@@ -702,6 +702,8 @@ $('#history').addEventListener('click', (e) => {
 /* ── live analysis ───────────────────────────────────────────── */
 let engineOn = false;
 let liveLines = null; // { fen, lines, depth, term? }
+const BAR_MIN_DEPTH = 14;
+let barShown = null; // white-relative eval currently drawn
 let analysedFen = null;
 let cloud = null; // { fen, data }
 let reviewRun = null;
@@ -785,17 +787,10 @@ function renderEngineCard() {
   card.hidden = !analysisAllowed();
   const bar = $('#evalbar');
   bar.hidden = !(analysisAllowed() && (engineOn || G.review));
+  if (bar.hidden) barShown = null;
   if (card.hidden) return;
   const fen = curFen();
-  let top = null;
-  if (engineOn && liveLines?.fen === fen) {
-    if (liveLines.term) top = liveLines.term;
-    else if (liveLines.lines[0]) top = whiteEval(liveLines.lines[0], fen);
-  }
-  if (!top) top = inSide() ? G.side.pos[G.side.cursor]?.eval || null : G.review?.evals[G.cursor] || null;
-  bar.querySelector('.fill').style.height = `${winPct(top)}%`;
-  bar.querySelector('.num').textContent = fmtEval(top);
-  bar.classList.toggle('flip', G.orientation === 'black');
+  renderEvalBar(bar, fen);
 
   const linesEl = $('#lines');
   if (!engineOn) {
@@ -823,6 +818,33 @@ function renderEngineCard() {
   }
   renderReviewOut();
   renderBook();
+}
+
+// Eval bar. Early search depths swing by pawns from one iteration to the next,
+// so the bar only takes a live eval once the search is deep enough to trust,
+// prefers deeper sources (Lichess cloud, the review's stored eval) until then,
+// and otherwise holds its last value instead of snapping back to 50%.
+function barEvalFor(fen) {
+  const live = engineOn && liveLines?.fen === fen ? liveLines : null;
+  if (live?.term) return live.term;
+  const stored = (inSide() ? G.side.pos[G.side.cursor]?.eval : G.review?.evals[G.cursor]) || null;
+  const cd = cloud?.fen === fen ? cloud.data : null;
+  const cloudEv = cd?.pvs?.[0] ? (cd.pvs[0].mate != null ? { mate: cd.pvs[0].mate } : { cp: cd.pvs[0].cp }) : null;
+  const known = Math.max(stored ? Number(G.review?.depth) || settings.reviewDepth : 0, cloudEv ? cd.depth : 0);
+  const target = settings.depth === 'inf' ? Infinity : Number(settings.depth);
+  const need = Math.min(target, Math.max(BAR_MIN_DEPTH, known + 1));
+  if (live?.lines[0] && live.depth >= need) return whiteEval(live.lines[0], fen);
+  return cloudEv || stored;
+}
+function renderEvalBar(bar, fen) {
+  const ev = barEvalFor(fen);
+  if (ev) barShown = ev;
+  const ev2 = barShown;
+  const w = ev2 ? (ev2.mate != null ? winPct(ev2) : Math.max(4, Math.min(96, winPct(ev2)))) : 50;
+  bar.querySelector('.fill').style.height = `${w}%`;
+  bar.querySelector('.num').textContent = ev2 ? fmtEval(ev2).replace(/^\+/, '') : '';
+  bar.classList.toggle('bk', w < 50);
+  bar.classList.toggle('flip', G.orientation === 'black');
 }
 
 // Opening explorer: named book continuations from the current position.
@@ -918,7 +940,7 @@ function renderReviewOut() {
   const showBest = !sd && i >= 0 && r.best[i] && r.best[i] !== G.moves[i].uci;
   const pr = phaseRatings({ fens: r.evals.map((_, k) => fenAt(Math.min(k, G.moves.length))), evals: r.evals, cls: r.cls });
   const perfRow = (key, label) => `<tr class="${key}"><td>${pr[key].w ?? '—'}</td><th>${label}</th><td>${pr[key].b ?? '—'}</td></tr>`;
-  const perf = `<p class="muted small">Estimated rating this game <span title="A rough guess from move accuracy. Book moves are skipped; phases with fewer than 3 moves show —.">(rough)</span></p>
+  const perf = `<p class="muted small">Estimated rating this game <span title="A rough guess from move accuracy. Blends move accuracy and centipawn loss. Book, forced and already-decided moves are skipped; short phases lean on your whole-game number and show — under 4 moves.">(rough)</span></p>
     <table class="rv-perf">${perfRow('opening', 'Opening')}${perfRow('middlegame', 'Middlegame')}${perfRow('endgame', 'Endgame')}${perfRow('overall', 'Overall')}</table>`;
   const moments = (r.moments || []).map((ply) => `<button data-ply="${ply}">${badgeSvg(r.cls[ply - 1], 16)}${Math.ceil(ply / 2)}${side(ply - 1) === 'w' ? '.' : '…'} ${esc(G.moves[ply - 1]?.san || '')}</button>`).join('');
   out.innerHTML = `

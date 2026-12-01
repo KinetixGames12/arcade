@@ -67,42 +67,72 @@ function gameAcc(a) {
   return (mean + harm) / 2;
 }
 
-// Rough accuracy → rating curve (piecewise linear). Not a real rating; one game is a tiny sample.
-const ACC_ELO = [[40, 250], [55, 600], [65, 900], [72, 1200], [78, 1500], [83, 1800], [87, 2050], [91, 2350], [94, 2600], [97, 2850], [100, 3000]];
+// Accuracy → rating curve (piecewise linear), fitted to public Lichess
+// accuracy-by-rating figures and shifted down ~2 points because book, forced
+// and already-decided moves are left out here (they inflate accuracy).
+const ACC_ELO = [[43, 200], [58, 500], [66, 800], [71, 1000], [75, 1250], [78, 1500], [81, 1750], [84, 2000], [87, 2250], [90, 2500], [93, 2750], [96, 3000], [100, 3200]];
 export function accToRating(acc) {
   if (acc <= ACC_ELO[0][0]) return ACC_ELO[0][1];
   for (let k = 1; k < ACC_ELO.length; k++) {
     const [a1, e1] = ACC_ELO[k], [a0, e0] = ACC_ELO[k - 1];
-    if (acc <= a1) return Math.round((e0 + ((acc - a0) / (a1 - a0)) * (e1 - e0)) / 50) * 50;
+    if (acc <= a1) return e0 + ((acc - a0) / (a1 - a0)) * (e1 - e0);
   }
   return ACC_ELO[ACC_ELO.length - 1][1];
 }
+// Average centipawn loss → rating (per-move loss capped at 300 so one blunder
+// doesn't swamp the game): ~25 → 2400, ~50 → 1850, ~80 → 1350, ~120 → 900.
+const acplToRating = (acpl) => 3150 * Math.exp(-0.0106 * acpl);
 
 // Non-pawn, non-king piece count (both sides) — drives the game-phase split.
 const pieceCount = (fen) => [...fen.split(' ')[0]].filter((ch) => 'nbrqNBRQ'.includes(ch)).length;
+const clampCp = (ev) => (ev.mate != null ? (ev.mate > 0 ? 1000 : -1000) : Math.max(-1000, Math.min(1000, ev.cp)));
 
 // Estimated performance rating per phase and overall, for each side.
 // fens[i] is the position before move i+1; evals[i] its eval; cls[i] the move's class.
-// Book moves are skipped (they say nothing about skill). A phase with fewer than 3 own moves gets null.
+// Skipped: book moves, forced moves (one legal reply) and moves played when the
+// game was already decided either way — none of them say anything about skill.
+// Each estimate blends accuracy and centipawn loss, then is shrunk toward a
+// prior by sample size: phases toward the side's whole-game number, the whole
+// game toward 1500. So a phase of four easy moves can't read 2800.
+// A side with fewer than 4 counted moves (in a phase, or the whole game) gets null.
 export function phaseRatings({ fens, evals, cls }) {
   const turn = (f) => f.split(' ')[1];
-  const by = { opening: { w: [], b: [] }, middlegame: { w: [], b: [] }, endgame: { w: [], b: [] } };
-  const all = { w: [], b: [] };
+  const blank = () => ({ w: { acc: [], loss: [] }, b: { acc: [], loss: [] } });
+  const by = { opening: blank(), middlegame: blank(), endgame: blank() };
+  const all = blank();
   let phase = 'opening';
   for (let i = 0; i < cls.length; i++) {
     const pieces = pieceCount(fens[i]);
     if (phase === 'opening' && cls[i] !== 'book' && (i >= 20 || pieces <= 10)) phase = 'middlegame';
     if (phase !== 'endgame' && pieces <= 6) phase = 'endgame';
-    if (cls[i] === 'book') continue;
+    if (cls[i] === 'book' || !evals[i] || !evals[i + 1]) continue;
     const side = turn(fens[i]);
-    const acc = moveAcc(Math.max(0, forSide(evals[i], side) - forSide(evals[i + 1], side)));
-    by[phase][side].push(acc);
-    all[side].push(acc);
+    const wb = forSide(evals[i], side), wa = forSide(evals[i + 1], side);
+    if ((wb >= 97 && wa >= 97) || (wb <= 3 && wa <= 3)) continue;
+    if (new Chess(fens[i]).moves().length === 1) continue;
+    const acc = moveAcc(Math.max(0, wb - wa));
+    const loss = Math.min(300, Math.max(0, (side === 'w' ? 1 : -1) * (clampCp(evals[i]) - clampCp(evals[i + 1]))));
+    for (const bucket of [by[phase][side], all[side]]) { bucket.acc.push(acc); bucket.loss.push(loss); }
   }
-  const rate = (a) => (a.length >= 3 ? accToRating(gameAcc(a)) : null);
-  const out = {};
-  for (const p of ['opening', 'middlegame', 'endgame']) out[p] = { w: rate(by[p].w), b: rate(by[p].b) };
-  out.overall = { w: rate(all.w), b: rate(all.b) };
+  const raw = (s) => {
+    const acpl = s.loss.reduce((t, x) => t + x, 0) / s.loss.length;
+    return 0.6 * accToRating(gameAcc(s.acc)) + 0.4 * acplToRating(acpl);
+  };
+  const shrink = (s, prior, k) => (s.acc.length * raw(s) + k * prior) / (s.acc.length + k);
+  const round = (x) => Math.max(100, Math.min(3200, Math.round(x / 50) * 50));
+  const out = { overall: {} };
+  const base = {};
+  for (const side of ['w', 'b']) {
+    base[side] = all[side].acc.length ? shrink(all[side], 1500, 4) : null;
+    out.overall[side] = all[side].acc.length >= 4 ? round(base[side]) : null;
+  }
+  for (const p of ['opening', 'middlegame', 'endgame']) {
+    out[p] = {};
+    for (const side of ['w', 'b']) {
+      const s = by[p][side];
+      out[p][side] = s.acc.length >= 4 && base[side] != null ? round(shrink(s, base[side], 6)) : null;
+    }
+  }
   return out;
 }
 

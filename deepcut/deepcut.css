@@ -1,6 +1,6 @@
 /* Deep Cut. */
 .dc-intro, .dc-ask, .dc-done { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; text-align: center; }
-.dc-intro h1 { font-size: clamp(40px, 11vw, 64px); margin: 18px 0 0; background: linear-gradient(180deg, var(--text), #3ef0c8 70%, #2a6cff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.dc-intro h1 { font-size: clamp(40px, 11vw, 64px); margin: 18px 0 0; color: var(--text); }
 .dc-intro p { max-width: 420px; color: var(--muted); margin: 0; }
 .dc-tiers { display: grid; grid-template-columns: 1fr; gap: 4px; width: min(320px, 100%); margin: 6px 0 10px; font-size: 14px; }
 .dc-tiers span { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: var(--r-sm); background: var(--panel-2); text-align: left; }
