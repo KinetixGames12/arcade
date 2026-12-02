@@ -347,3 +347,6 @@ body:has(#evalbar:not([hidden])) .layout { --eb: 30px; }
 .coach[hidden], .chat[hidden], .evalbar[hidden] { display: none; }
 .moves .empty { padding: 4px 16px; margin: 0; }
 .status { font-family: var(--font); font-size: 17px; font-weight: 800; }
+.bm-link { cursor: grab; }
+.ext-tabs { margin: 4px 0 14px; }
+kbd { font: 700 12px/1 var(--mono); padding: 2px 5px; border-radius: 4px; border: 1px solid var(--line-2); background: var(--panel-2); }

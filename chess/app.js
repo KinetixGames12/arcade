@@ -2,7 +2,8 @@
 import { Chess, DEFAULT_POSITION } from './vendor/chess.js?v=2';
 import { Board, PIECE_SETS } from './board.js?v=6';
 import * as snd from './sounds.js?v=1';
-import { buildReview, coachNote, phaseRatings } from './review.js?v=4';
+import { buildReview, coachNote, phaseRatings } from './review.js?v=5';
+import { parseUrl, chesscomPgn } from '../extension/src/core.js?v=1';
 import { CLASSES, ORDER, badgeSvg } from './badges.js?v=1';
 import * as bots from './bots.js?v=1';
 import * as book from './openings.js?v=1';
@@ -19,7 +20,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* ── persistence ─────────────────────────────────────────────── */
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or private */ } };
-const settings = Object.assign({ engine: 'lite', depth: '20', lines: 3, reviewDepth: 16, elo: 1200, botId: 'mara', board: 'kinetix', pieces: 'cburnett', sound: true, coords: true, anim: true, coach: true, premove: true }, load('arc.chess.settings', {}));
+const settings = Object.assign({ engineOn: true, engine: 'lite', depth: '20', lines: 3, reviewDepth: 16, elo: 1200, botId: 'mara', board: 'kinetix', pieces: 'cburnett', sound: true, coords: true, anim: true, coach: true, premove: true }, load('arc.chess.settings', {}));
 const saveSettings = () => save('arc.chess.settings', settings);
 let history = load('arc.chess.games', []);
 
@@ -668,14 +669,14 @@ function loadGameInto(entry, { review = false } = {}) {
     white: entry.white || { name: 'White' }, black: entry.black || { name: 'Black' },
     result: entry.result && entry.result !== '*' ? entry.result : null, status: entry.status || '',
     live: false, myColor: entry.myColor || null, clock: null,
-    review: entry.review?.v === 2 && entry.review.evals?.length === moves.length + 1 ? entry.review : null,
+    review: entry.review?.v === 3 && entry.review.evals?.length === moves.length + 1 ? entry.review : null,
     historyId: entry.id || null, bot: null, online: null, coachCls: [], coachMsg: null, speech: null, premove: null, retry: null,
     side: null, inSide: false,
   });
   G.orientation = entry.myColor === 'b' ? 'black' : 'white';
   showTab('analyze', true);
   render();
-  if (review && !G.review) runReview();
+  if (review && !G.review) runReview({ restart: true });
 }
 
 function renderHistory() {
@@ -700,7 +701,7 @@ $('#history').addEventListener('click', (e) => {
 });
 
 /* ── live analysis ───────────────────────────────────────────── */
-let engineOn = false;
+let engineOn = settings.engineOn !== false;
 let liveLines = null; // { fen, lines, depth, term? }
 const BAR_MIN_DEPTH = 14;
 let barShown = null; // white-relative eval currently drawn
@@ -713,6 +714,7 @@ let reviewRun = null;
 // covers Lichess games you navigated away from).
 let lichessOngoing = 0;
 const inGame = () => (G.live && (G.mode === 'bot' || G.mode === 'online')) || lichessOngoing > 0;
+const onAnalyzeTab = () => document.body.dataset.tab === 'analyze';
 const analysisAllowed = () => !G.live && G.mode !== 'learn' && !inGame();
 function blockIfInGame() {
   if (!inGame()) return false;
@@ -727,7 +729,7 @@ function stopAnalysis() {
 }
 
 function analyse() {
-  if (!engineOn || !analysisAllowed() || reviewRun || (sideLive() && G.side.grading)) return;
+  if (!engineOn || !onAnalyzeTab() || !analysisAllowed() || reviewRun || (sideLive() && G.side.grading)) return;
   const fen = curFen();
   if (analysedFen === fen) return;
   analysedFen = fen;
@@ -786,7 +788,7 @@ function renderEngineCard() {
   const card = $('#engineCard');
   card.hidden = !analysisAllowed();
   const bar = $('#evalbar');
-  bar.hidden = !(analysisAllowed() && (engineOn || G.review));
+  bar.hidden = !(analysisAllowed() && ((engineOn && onAnalyzeTab()) || G.review));
   if (bar.hidden) barShown = null;
   if (card.hidden) return;
   const fen = curFen();
@@ -869,8 +871,12 @@ $('#lines').addEventListener('click', (e) => {
 });
 
 /* ── Game Review ─────────────────────────────────────────────── */
-async function runReview() {
-  if (reviewRun) { reviewRun.cancel = true; engine?.stop(); return; }
+// The review button toggles; an imported game (restart) replaces any review still running.
+async function runReview({ restart = false } = {}) {
+  if (reviewRun) {
+    reviewRun.cancel = true; engine?.stop();
+    if (!restart) return;
+  }
   if (!G.moves.length) return toast('Make or load some moves first.');
   const depth = Number(settings.reviewDepth);
   const run = { cancel: false, done: 0, total: G.moves.length + 1, moves: G.moves };
@@ -903,8 +909,8 @@ async function runReview() {
     toast(`Review failed: ${e.message}`);
     run.cancel = true;
   }
-  reviewRun = null;
-  if (run.cancel || G.moves !== run.moves) { render(); analyse(); return; }
+  if (reviewRun === run) reviewRun = null;
+  if (run.cancel || G.moves !== run.moves) { if (!reviewRun) { render(); analyse(); } return; }
   await book.load().catch(() => {});
   G.review = buildReview({ startFen: G.startFen, moves: G.moves, positions, depth, isBook: (f) => book.inBook(f), openingOf: (fens) => book.gameOpening(fens) });
   saveGame(history.find((h) => h.id === G.historyId)?.source || 'analysis');
@@ -1663,7 +1669,7 @@ $('#liGames').addEventListener('click', (e) => {
     myColor: g.players.black.user?.id === importedUser ? 'b' : 'w',
   });
   saveGame('lichess', { lichessId: g.id });
-  runReview();
+  runReview({ restart: true });
 });
 
 /* ── analysis panel ──────────────────────────────────────────── */
@@ -1713,17 +1719,26 @@ function importText(text, extra = {}) {
 
 // Links from the browser extension (and anywhere else):
 //   chess/#review=<base64url of a UTF-8 PGN>   chess/#lichess=<game id>
+//   chess/#game=<chess.com or Lichess game URL>&p=<player names, comma-separated>
+//     (the bookmarklet: chess.com games are found in its public archive by player)
 function decodeB64url(s) {
   const b = atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '='));
   return new TextDecoder().decode(Uint8Array.from(b, (ch) => ch.charCodeAt(0)));
 }
+const isImportHash = (h) => /^#(review|lichess|game)=/.test(h);
 async function openImportLink(hash) {
   if (inGame()) return;
   let pgn = null, lichessId = null;
   try {
     if (hash.startsWith('#review=')) pgn = decodeB64url(hash.slice(8));
-    else if (hash.startsWith('#lichess=')) {
-      lichessId = hash.slice(9).replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
+    else if (hash.startsWith('#game=')) {
+      const q = new URLSearchParams(hash.slice(1));
+      const g = parseUrl(q.get('game') || '');
+      if (!g) throw new Error('that page isn’t a chess.com or Lichess game. Open the finished game, then click the bookmark.');
+      if (g.site === 'lichess') lichessId = g.id;
+      else pgn = await chesscomPgn(g.id, (q.get('p') || '').split(','));
+    } else if (hash.startsWith('#lichess=')) lichessId = hash.slice(9).replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
+    if (lichessId) {
       const res = await fetch(`${li.HOST}/game/export/${lichessId}?clocks=false&evals=false`, { headers: { Accept: 'application/x-chess-pgn' } });
       if (!res.ok) throw new Error(`Lichess couldn't find game ${lichessId} (${res.status})`);
       pgn = await res.text();
@@ -1736,7 +1751,7 @@ async function openImportLink(hash) {
   if (existing?.review) { loadGameInto(existing); return true; }
   if (!importText(pgn, { source: lichessId ? 'lichess' : 'import', lichessId })) return false;
   // Review from the side of whoever imported it, if the PGN says.
-  runReview();
+  runReview({ restart: true });
   return true;
 }
 const historyList = () => history;
@@ -1759,8 +1774,11 @@ $('#engKind').value = settings.engine;
 $('#engDepth').value = settings.depth;
 $('#engLines').value = String(settings.lines);
 $('#reviewDepth').value = String(settings.reviewDepth);
+$('#engOn').checked = engineOn;
 $('#engOn').addEventListener('change', (e) => {
   engineOn = e.target.checked;
+  settings.engineOn = engineOn;
+  saveSettings();
   analysedFen = null;
   if (engineOn) analyse();
   else { if (!reviewRun) engine?.stop(); liveLines = null; }
@@ -1778,7 +1796,7 @@ function engineSettingChanged() {
   if (!reviewRun) analyse();
 }
 ['#engKind', '#engDepth', '#engLines', '#reviewDepth'].forEach((s) => $(s).addEventListener('change', engineSettingChanged));
-$('#reviewBtn').addEventListener('click', runReview);
+$('#reviewBtn').addEventListener('click', () => runReview());
 
 /* ── bot panel ───────────────────────────────────────────────── */
 function renderBots() {
@@ -1845,10 +1863,22 @@ function showExt(browser) {
   document.querySelectorAll('[data-ext-b]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.extB === browser)));
   document.querySelectorAll('[data-ext-p]').forEach((p) => { p.hidden = p.dataset.extP !== browser; });
 }
+// The bookmarklet: on a chess.com or Lichess game page it reads the player
+// names (chess.com's archive is looked up by player) and opens #game= here.
+// Uses the same username selectors as the extension's content script.
+function bookmarklet() {
+  const base = new URL('./', location.href).href;
+  const src = `(()=>{const p=[];['.user-username-component','[data-test-element="user-tagline-username"]','.cc-user-username-component','.user-tagline-username'].forEach(s=>document.querySelectorAll(s).forEach(e=>{const t=e.textContent.trim();if(t&&!p.includes(t))p.push(t)}));window.open(${JSON.stringify(base)}+'#game='+encodeURIComponent(location.href)+'&p='+encodeURIComponent(p.slice(0,4).join(',')),'_blank')})()`;
+  return `javascript:${encodeURIComponent(src)}`;
+}
 function openExt() {
-  showExt(/firefox/i.test(navigator.userAgent) ? 'firefox' : 'chrome');
+  $('#bmLink').href = bookmarklet();
+  showExt('bookmark');
   $('#extDialog').showModal();
 }
+// Clicking the link here would only run it on this page: it's meant to be dragged.
+$('#bmLink').addEventListener('click', (e) => { e.preventDefault(); toast('Drag this button to your bookmarks bar.'); });
+$('#bmCopy').addEventListener('click', () => copy(bookmarklet(), 'Bookmark code'));
 $('#extBtn').addEventListener('click', openExt);
 document.addEventListener('click', (e) => { if (e.target.closest('[data-ext]')) openExt(); });
 $('#extDialog').addEventListener('click', (e) => { const b = e.target.closest('[data-ext-b]'); if (b) showExt(b.dataset.extB); });
@@ -1889,6 +1919,9 @@ function showTab(name, keepGame) {
   document.querySelectorAll('.panel').forEach((p) => { p.hidden = p.dataset.panel !== name; });
   if (location.hash !== `#${name}`) window.history.replaceState(null, '', `#${name}`);
   if (!keepGame && name === 'analyze' && G.live) newAnalysis();
+  if (name === 'analyze') { analysedFen = null; analyse(); }
+  else if (!reviewRun && liveLines) stopAnalysis(); // only live analysis, never a bot's search
+  renderEngineCard();
 }
 document.querySelector('.tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-tab]');
@@ -1906,10 +1939,10 @@ document.querySelector('.tabs').addEventListener('click', (e) => {
   freshLogin = !!li.token && li.token !== before;
   if (err) toast(`Lichess login failed: ${err}`, 6000);
   const after = sessionStorage.getItem('arc.chess.afterLogin');
-  window.addEventListener('hashchange', () => { const h = location.hash; if (h.startsWith('#review=') || h.startsWith('#lichess=')) { showTab('analyze', true); openImportLink(h); } });
+  window.addEventListener('hashchange', () => { const h = location.hash; if (isImportHash(h)) { showTab('analyze', true); openImportLink(h); } });
   sessionStorage.removeItem('arc.chess.afterLogin');
   const hash = location.hash;
-  if (hash.startsWith('#review=') || hash.startsWith('#lichess=')) {
+  if (isImportHash(hash)) {
     showTab('analyze', true);
     await openImportLink(hash);
   } else {

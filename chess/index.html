@@ -6,13 +6,13 @@
 <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#262522">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://lichess.org https://explorer.lichess.ovh https://unpkg.com https://ajnzimwmykqgflymjoun.supabase.co; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://lichess.org https://api.chess.com https://explorer.lichess.ovh https://unpkg.com https://ajnzimwmykqgflymjoun.supabase.co; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <title>Chess · Kinetix</title>
 <link rel="icon" type="image/svg+xml" href="../shared/icon.svg?v=3">
 <link rel="apple-touch-icon" href="../shared/brand/apple-touch-icon.png">
 <link rel="stylesheet" href="../shared/arcade.css?v=3">
 <link rel="stylesheet" href="../shared/account.css?v=3">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 <script src="../shared/theme.js?v=1"></script>
 </head>
 <body>
@@ -21,7 +21,7 @@
   <span class="ar-spacer"></span>
   <button class="ar-btn ghost sm ext-btn" id="extBtn" type="button" title="Review your chess.com and Lichess games here">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5a2 2 0 0 1 4 0V5h3.5A1.5 1.5 0 0 1 18 6.5V10h1.5a2 2 0 0 1 0 4H18v3.5a1.5 1.5 0 0 1-1.5 1.5H13v-1.5a2 2 0 0 0-4 0V19H5.5A1.5 1.5 0 0 1 4 17.5V14h1.5a2 2 0 0 0 0-4H4V6.5A1.5 1.5 0 0 1 5.5 5H9z"/></svg>
-    <span>Extension</span>
+    <span>Review a game</span>
   </button>
   <span id="themeBtn"></span>
   <div class="acct" id="acct"></div>
@@ -122,7 +122,7 @@
         <button class="btn" id="impBtn">Load recent games</button>
       </div>
       <div id="liGames" class="list"></div>
-      <div class="ext-card"><div><b>Review chess.com &amp; Lichess games</b><span class="muted small">Get the free browser extension: one click sends a finished game here for a full Game Review.</span></div><button class="btn primary" type="button" data-ext>Get it</button></div>
+      <div class="ext-card"><div><b>Review chess.com &amp; Lichess games</b><span class="muted small">Add a one-click bookmark: it sends any finished game here for a full Game Review.</span></div><button class="btn primary" type="button" data-ext>Set it up</button></div>
       <h3>Played here</h3>
       <div id="history" class="list"></div>
     </div>
@@ -177,7 +177,7 @@
         <button class="btn" id="copyPgn">Copy PGN</button>
         <button class="btn" id="copyFen">Copy FEN</button>
       </div>
-      <div class="ext-card"><div><b>Review chess.com &amp; Lichess games</b><span class="muted small">Get the free browser extension: one click sends a finished game here for a full Game Review.</span></div><button class="btn primary" type="button" data-ext>Get it</button></div>
+      <div class="ext-card"><div><b>Review chess.com &amp; Lichess games</b><span class="muted small">Add a one-click bookmark: it sends any finished game here for a full Game Review.</span></div><button class="btn primary" type="button" data-ext>Set it up</button></div>
       <div class="bookbox"><h3>Opening explorer</h3><div id="book" class="book"></div></div>
     </div>
     </div>
@@ -209,15 +209,26 @@
 
 <dialog class="ch-dialog" id="extDialog" aria-labelledby="extTitle">
   <form method="dialog" class="ch-set ext">
-    <h2 class="ar-display" id="extTitle">Kinetix Review extension</h2>
-    <p>Adds a <b>Review in Kinetix</b> button to finished games on chess.com and lichess.org. One click opens the game here with accuracy, every move graded and plain-English explanations.</p>
+    <h2 class="ar-display" id="extTitle">Review chess.com &amp; Lichess games</h2>
+    <p>Open any finished game on chess.com or lichess.org and send it here for a full Game Review: accuracy, every move graded and plain-English explanations.</p>
     <p class="muted small">Finished games only, never during a live game. No tracking, no account needed.</p>
-    <div class="ar-tabs ext-tabs" role="tablist" aria-label="Browser">
-      <button type="button" role="tab" data-ext-b="chrome" aria-selected="true">Chrome · Edge · Brave</button>
-      <button type="button" role="tab" data-ext-b="firefox" aria-selected="false">Firefox</button>
+    <div class="ar-tabs ext-tabs" role="tablist" aria-label="How to send games">
+      <button type="button" role="tab" data-ext-b="bookmark" aria-selected="true">Bookmark (quickest)</button>
+      <button type="button" role="tab" data-ext-b="chrome" aria-selected="false">Chrome extension</button>
+      <button type="button" role="tab" data-ext-b="firefox" aria-selected="false">Firefox extension</button>
     </div>
-    <div data-ext-p="chrome">
+    <div data-ext-p="bookmark">
+      <a class="ar-btn wide bm-link" id="bmLink" href="#" draggable="true" title="Drag me to your bookmarks bar">♞ Review in Kinetix</a>
+      <ol>
+        <li>Drag the green button above onto your bookmarks bar. (No bar? Press <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> to show it.)</li>
+        <li>Open a finished game on chess.com or lichess.org.</li>
+        <li>Click the <b>Review in Kinetix</b> bookmark. The review opens in a new tab.</li>
+      </ol>
+      <p class="muted small">Can't drag? <button type="button" class="link" id="bmCopy">Copy the bookmark code</button>, make a new bookmark and paste it as the URL.</p>
+    </div>
+    <div data-ext-p="chrome" hidden>
       <a class="ar-btn wide" href="../extension/dist/kinetix-review-chrome.zip" download>Download for Chrome</a>
+      <p class="muted small">Extension shortcut on a game page: <b>Alt+Shift+K</b>.</p>
       <ol>
         <li>Unzip the download (double-click it). You get a folder.</li>
         <li>Open <code>chrome://extensions</code> in the address bar (Edge: <code>edge://extensions</code>, Brave: <code>brave://extensions</code>).</li>
@@ -234,8 +245,9 @@
         <li>Click <b>Load Temporary Add-on…</b> and pick the zip.</li>
       </ol>
       <p class="muted small">Firefox removes it when it restarts, so you'd load it again next time.</p>
+      <p class="muted small">Extension shortcut on a game page: <b>Alt+Shift+K</b>.</p>
     </div>
-    <p class="muted small">Shortcut on a game page: <b>Alt+Shift+K</b>. Phones can't run extensions: paste a PGN into Analysis instead.</p>
+    <p class="muted small">On a phone? Paste the game's PGN into Analysis instead.</p>
     <div class="row end"><button class="ar-btn ghost">Close</button></div>
   </form>
 </dialog>
@@ -248,6 +260,6 @@
 <div class="toast" id="toast" hidden></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.110.1/dist/umd/supabase.js" integrity="sha384-cP+QrKcaFzs7aIG1IzHGLKC5cjjlA05fYF2E7C0hqeDvsLKzwgYAS1cYhsDQB+L1" crossorigin="anonymous"></script>
 <script src="../shared/config.js?v=1"></script>
-<script type="module" src="app.js?v=14"></script>
+<script type="module" src="app.js?v=17"></script>
 </body>
 </html>

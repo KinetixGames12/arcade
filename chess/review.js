@@ -136,6 +136,32 @@ export function phaseRatings({ fens, evals, cls }) {
   return out;
 }
 
+// Move grade from the drop in win% for the mover (chess.com-style bands).
+// A big drop in a position that was already lost, or that leaves you still
+// clearly winning, doesn't change the result: call it a mistake, not a blunder,
+// unless it walks into a forced mate.
+function grade(drop, wb, wa, allowsMate, isBest) {
+  if (isBest || drop < 1) return 'best';
+  if (drop < 2) return 'excellent';
+  if (drop < 5) return 'good';
+  if (drop < 10) return 'inaccuracy';
+  if (drop < 20 || (!allowsMate && (wa >= 70 || wb <= 30))) return 'mistake';
+  return 'blunder';
+}
+const matedAfter = (ev, side) => ev?.mate != null && Math.abs(ev.mate) >= 1 && (ev.mate > 0) !== (side === 'w');
+
+// A real sacrifice: after the move, the engine's line leaves the mover at
+// least two points down after the opponent takes, after the mover's next move
+// (so not a trade that is simply recaptured) and at the end of the line read.
+// Promotions in the line don't count as giving material back.
+function isSacrifice(fenBefore, fenAfter, pv, side) {
+  const line = playLine(fenAfter, pv || [], 5);
+  if (line.fens.length < 3 || line.moves.some((x) => x.promotion)) return false;
+  const start = net(fenBefore, side);
+  const down = (k) => start - net(line.fens[Math.min(k, line.fens.length - 1)], side) >= 2;
+  return down(1) && down(2) && down(4);
+}
+
 // positions[p] = { eval, best, pv, second: {eval, uci} | null } for the position before move p+1.
 export function buildReview({ startFen, moves, positions, depth, isBook = () => false, openingOf = () => null }) {
   const fens = [startFen, ...moves.map((m) => m.fen)];
@@ -158,20 +184,12 @@ export function buildReview({ startFen, moves, positions, depth, isBook = () => 
     if (inBook && i < 30 && isBook(m.fen)) c = 'book';
     else {
       inBook = false;
-      if (isBest || drop < 1) {
-        c = 'best';
-        // Sacrifice that the engine likes → brilliant.
-        const line = playLine(m.fen, A.pv || [], 4);
-        const lowest = Math.min(...line.fens.map((f) => net(f, side)));
-        const sac = net(fens[i], side) - lowest >= 2 && !line.moves.some((x, k) => k % 2 === 1 && x.promotion);
+      c = grade(drop, wb, wa, matedAfter(A.eval, side), isBest);
+      if (c === 'best') {
         const gap = P.second ? wb - forSide(P.second.eval, side) : 0;
-        if (sac && wa >= 50 && wb < 97 && isBest) c = 'brilliant';
+        if (isBest && isSacrifice(fens[i], m.fen, A.pv, side) && wb < 90 && wa >= 45) c = 'brilliant';
         else if (isBest && gap >= 15 && wb > 3 && wb < 97) c = 'great';
-      } else if (drop < 2) c = 'excellent';
-      else if (drop < 5) c = 'good';
-      else if (drop < 10) c = 'inaccuracy';
-      else if (drop < 20) c = 'mistake';
-      else c = 'blunder';
+      }
       // Miss: the opponent just erred and this move let the chance go.
       if (['inaccuracy', 'mistake', 'blunder'].includes(c) && i > 0) {
         const prior = forSide(positions[i - 1].eval, side);
@@ -185,7 +203,7 @@ export function buildReview({ startFen, moves, positions, depth, isBook = () => 
   const moments = swings.filter((s) => s.swing >= 12 || ['brilliant', 'great', 'blunder', 'miss'].includes(cls[s.ply - 1]))
     .sort((a, b) => b.swing - a.swing).slice(0, 6).map((s) => s.ply).sort((a, b) => a - b);
   return {
-    v: 2, depth,
+    v: 3, depth,
     evals: positions.map((p) => p.eval), best: positions.map((p) => p.best), pv: positions.map((p) => (p.pv || []).slice(0, 10)),
     second: positions.map((p) => p.second?.uci || null),
     cls, notes, moments,
@@ -237,6 +255,6 @@ export function coachNote(fenBefore, move, P, A) {
   const side = fenBefore.split(' ')[1];
   const wb = forSide(P.eval, side), wa = forSide(A.eval, side);
   const drop = Math.max(0, wb - wa);
-  const c = move.uci === P.best || drop < 1 ? 'best' : drop < 2 ? 'excellent' : drop < 5 ? 'good' : drop < 10 ? 'inaccuracy' : drop < 20 ? 'mistake' : 'blunder';
+  const c = grade(drop, wb, wa, matedAfter(A.eval, side), move.uci === P.best);
   return { cls: c, text: explain({ c, side, fen: fenBefore, after: move.fen, move, P, A, wb, wa, openingOf: () => null }) };
 }
